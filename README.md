@@ -65,11 +65,7 @@ Docker Compose 会读取根目录的 `.env`，再把 `DOMAIN` 和 `ACME_EMAIL` �
 
 `CADDY_HTTP_PORT` 和 `CADDY_HTTPS_PORT` 控制宿主机端口，容器内仍使用 Caddy 的标准 80/443 端口。例如服务器端口已被占用时，可以设置为 `8080` 和 `8443`。使用非标准端口时，访问地址需要包含端口；若仍需自动申请公网证书，还必须通过防火墙、路由器或负载均衡器把公网 80/443 转发到这些端口。
 
-> `.env` 包含密码和密钥，不要提交到版本控制。修改预设用户后需重新创建后端容器；若域名或证书邮箱发生变化，则需重新创建 Caddy 容器。
-
-```bash
-docker compose up -d --force-recreate backend caddy
-```
+> `.env` 包含密码和密钥，不要提交到版本控制。
 
 ### 2. 启动服务
 
@@ -78,8 +74,6 @@ docker compose up -d --force-recreate backend caddy
 ```bash
 docker compose up -d --build
 ```
-
-升级已有部署前请备份数据库。后端启动时会自动执行数据库迁移；长 URL 修复会将历史记录的去重索引改为 SHA-256 摘要，保留完整 URL 和已有记录。该迁移需要 PostgreSQL 12 或更新版本及 `pgcrypto` 扩展权限，并会锁表重建索引。升级时先停止旧后端，再启动新后端，避免旧代码与新索引同时运行；迁移后不能直接回退到使用旧索引的后端。
 
 查看服务状态和 HTTPS 证书日志：
 
@@ -100,25 +94,44 @@ curl https://history.example.com/api/health
 
 ### 3. 更新或停止
 
+升级已有部署前请备份数据库并确认备份可恢复。后端启动时会自动执行数据库迁移。
+
+当前 Compose 使用 `postgres:18-alpine`，命名卷挂载在 `/var/lib/postgresql/data`。
+[官方镜像](https://github.com/docker-library/docs/blob/master/postgres/README.md#pgdata) 的默认
+数据目录是 `/var/lib/postgresql/18/docker`，实际数据可能在匿名卷中。
+Compose 删除容器后，下次 `docker compose up` 不会重新挂载先前的匿名卷。
+
+如果当前部署尚未应用长 URL 迁移，先确认数据库为 PostgreSQL 12 或更新版本且有权启用 `pgcrypto`，
+再停止旧后端。迁移会锁表，将去重索引改为 SHA-256 摘要，保留完整 URL 和已有记录。
+此迁移完成后不能直接回退到使用旧索引的后端。
+
+```bash
+docker compose stop backend
+```
+
 拉取最新代码后重新构建并启动：
 
 ```bash
 docker compose up -d --build
 ```
 
-停止服务但保留数据库和证书数据：
+修改 `.env` 中的预设用户配置后，使用 `docker compose up -d --no-deps --force-recreate backend` 重建后端。
+修改域名或证书邮箱后，使用 `docker compose up -d --no-deps --force-recreate caddy` 重建 Caddy。
+
+临时停止服务时保留容器：
 
 ```bash
-docker compose down
+docker compose stop
 ```
 
-请谨慎使用 `docker compose down -v`，它会删除数据库以及 Caddy 的证书和状态。
+使用 `docker compose start` 恢复服务。
+`docker compose down -v` 会删除 Compose 声明的命名卷和当前容器关联的匿名卷，包括数据库数据以及 Caddy 的证书和状态。
 
 ## 安装浏览器扩展
 
 ### 构建
 
-需要 Node.js 22 和 npm：
+使用与 CI 一致的 Node.js 22.22.2 和 npm：
 
 ```bash
 cd extension
